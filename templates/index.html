@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8" />
+    <title>FreshVision Assistive System</title>
+</head>
+<body style="text-align:center; font-family:Arial, Helvetica, sans-serif; background:#f7f7f7;">
+<h2>FreshVision – Real-Time Assistive System</h2>
+
+<video id="video" width="480" height="360" autoplay style="border:2px solid black"></video>
+<h3 id="detected">Detecting...</h3>
+
+<script>
+// =======================================================
+//           AUDIO: ENGLISH THEN KANNADA (NO OVERLAP)
+// =======================================================
+function playSequential(enPath, knPath) {
+    const en = new Audio(enPath);
+    const kn = new Audio(knPath);
+
+    en.onended = () => kn.play().catch(()=>{});
+    en.play().catch(()=>{});
+}
+
+// =======================================================
+//           STABILITY + COOLDOWN FILTERS
+// =======================================================
+let lastStableLabel = "";
+let lastSpokenTime = 0;
+let predictionBuffer = [];
+const BUFFER_SIZE = 3;          // needs 3 identical predictions in a row
+const MIN_CONFIDENCE = 0.65;    // ignore low-confidence predictions
+const COOLDOWN_MS = 2000;       // speak at most once every 2 seconds
+
+// =======================================================
+//               CAMERA + DETECTION LOOP
+// =======================================================
+function captureLoop() {
+    const video = document.getElementById("video");
+    if (!video || video.readyState !== 4) {
+        setTimeout(captureLoop, 800);
+        return;
+    }
+
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth || 480;
+    canvas.height = video.videoHeight || 360;
+
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const dataURL = canvas.toDataURL("image/jpeg", 0.85);
+
+    fetch("/predict", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({image: dataURL})
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.error) return;
+
+        const label = data.label;
+        const conf = data.probability;
+
+        // Throttle low-confidence predictions
+        if (conf < MIN_CONFIDENCE) {
+            predictionBuffer = [];
+            return;
+        }
+
+        predictionBuffer.push(label);
+        if (predictionBuffer.length > BUFFER_SIZE)
+            predictionBuffer.shift();
+
+        // Check if last 3 predictions match
+        const stable = predictionBuffer.every(x => x === label);
+        if (!stable) return;
+
+        // Update UI
+        document.getElementById("detected").innerText = "Detected: " + label;
+
+        const now = Date.now();
+
+        // COOLDOWN: Don't speak repeatedly
+        if (now - lastSpokenTime < COOLDOWN_MS) return;
+
+        // Avoid speaking same label repeatedly
+        if (label === lastStableLabel) return;
+
+        // Speak English → Kannada
+        playSequential(data.en_audio, data.kn_audio);
+
+        lastStableLabel = label;
+        lastSpokenTime = now;
+    })
+    .catch(err => console.log("predict error", err));
+
+    // Loop again every 1 second (safe interval)
+    setTimeout(captureLoop, 1000);
+}
+
+window.onload = function () {
+    navigator.mediaDevices.getUserMedia({video: true})
+    .then(stream => {
+        const video = document.getElementById("video");
+        video.srcObject = stream;
+        video.play();
+        setTimeout(captureLoop, 1500);
+    })
+    .catch(err => alert("Camera error: " + err));
+};
+</script>
+
+
+</body>
+</html>

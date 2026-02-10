@@ -1,0 +1,10 @@
+torch
+torchvision
+timm
+flask
+opencv-python
+Pillow
+numpy
+gTTS
+werkzeug
+pyttsx3
